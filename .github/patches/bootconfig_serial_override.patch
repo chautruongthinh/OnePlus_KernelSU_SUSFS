@@ -1,0 +1,80 @@
+diff --git a/fs/proc/bootconfig.c b/fs/proc/bootconfig.c
+--- a/fs/proc/bootconfig.c
++++ b/fs/proc/bootconfig.c
+@@ -12,6 +12,8 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/bootconfig.h>
+ #include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/vs_bootconfig_serial.h>
+ 
+ static char *saved_boot_config;
+ 
+@@ -33,6 +34,8 @@ static int __init copy_xbc_key_value_list(char *dst, size_t size)
+ 	const char *val;
+ 	char q;
+ 	int ret = 0;
++	bool serialno_seen = false;
++	bool kernel_serial_seen = false;
+ 
+ 	key = kzalloc(XBC_KEYLEN_MAX, GFP_KERNEL);
+ 	if (!key)
+@@ -44,10 +47,32 @@ static int __init copy_xbc_key_value_list(char *dst, size_t size)
+ 		if (ret < 0)
+ 			break;
+ 		ret = snprintf(dst, rest(dst, end), "%s = ", key);
+ 		if (ret < 0)
+ 			break;
+ 		dst += ret;
++
++		if (VS_BOOTCONFIG_SERIAL_OVERRIDE[0] &&
++		    !strcmp(key, "androidboot.serialno")) {
++			serialno_seen = true;
++			ret = snprintf(dst, rest(dst, end), "\"%s\"\n",
++				       VS_BOOTCONFIG_SERIAL_OVERRIDE);
++			if (ret < 0)
++				break;
++			dst += ret;
++			continue;
++		}
++
++		if (VS_BOOTCONFIG_SERIAL_OVERRIDE[0] &&
++		    !strcmp(key, "kernel_serial")) {
++			kernel_serial_seen = true;
++			ret = snprintf(dst, rest(dst, end), "\"%s\"\n",
++				       VS_BOOTCONFIG_SERIAL_OVERRIDE);
++			if (ret < 0)
++				break;
++			dst += ret;
++			continue;
++		}
+ 		vnode = xbc_node_get_child(leaf);
+ 		if (vnode) {
+ 			xbc_array_for_each_value(vnode, val) {
+@@ -65,5 +91,24 @@ static int __init copy_xbc_key_value_list(char *dst, size_t size)
+ 	}
+ out:
++	if (ret >= 0 && VS_BOOTCONFIG_SERIAL_OVERRIDE[0]) {
++		if (!serialno_seen) {
++			ret = snprintf(dst, rest(dst, end),
++				       "androidboot.serialno = \"%s\"\n",
++				       VS_BOOTCONFIG_SERIAL_OVERRIDE);
++			if (ret < 0)
++				goto free_key;
++			dst += ret;
++		}
++		if (!kernel_serial_seen) {
++			ret = snprintf(dst, rest(dst, end),
++				       "kernel_serial = \"%s\"\n",
++				       VS_BOOTCONFIG_SERIAL_OVERRIDE);
++			if (ret < 0)
++				goto free_key;
++			dst += ret;
++		}
++	}
++free_key:
+ 	kfree(key);
+ 
+ 	return ret < 0 ? ret : dst - (end - size);
+

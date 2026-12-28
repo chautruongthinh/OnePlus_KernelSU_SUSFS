@@ -94,6 +94,12 @@ on:
         type: string
         default: ''
 
+      bootconfig_serial:
+        description: "Serial shown in /proc/bootconfig (empty = stock)"
+        required: false
+        type: string
+        default: ""
+
 jobs:
   set-op-model:
     runs-on: ubuntu-24.04
@@ -127,9 +133,16 @@ jobs:
       - name: 🔍 Generate build matrix
         id: set-matrix
         shell: bash
+        env:
+          IN_BOOTCONFIG_SERIAL: ${{ inputs.bootconfig_serial }}     
         run: |
           set -euo pipefail
           echo "::group::Matrix generation"
+
+          if [[ -n "$IN_BOOTCONFIG_SERIAL" && ! "$IN_BOOTCONFIG_SERIAL" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::bootconfig_serial must contain 1-64 ASCII letters, digits, dots, underscores or dashes."
+            exit 1
+          fi
           
           input="${{ github.event.inputs.op_model }}"
           ksu_options_raw='${{ github.event.inputs.ksu_options }}'
@@ -257,6 +270,10 @@ jobs:
             --slurpfile devices matrix.json \
             --slurpfile ksu_list ksu_temp.json \
             '[ $devices[0][] as $dev | $ksu_list[0][] as $ksu | ($dev + {ksu_type: $ksu.type, ksu_hash: $ksu.hash}) ]')
+
+          if [[ -n "$IN_BOOTCONFIG_SERIAL" ]]; then
+            merged_matrix="$(jq -c --arg serial "$IN_BOOTCONFIG_SERIAL" 'map(.bootconfig_serial = $serial)' <<<"$merged_matrix")"
+          fi
           
           rm ksu_temp.json
           final_count=$(echo "$merged_matrix" | jq 'length')

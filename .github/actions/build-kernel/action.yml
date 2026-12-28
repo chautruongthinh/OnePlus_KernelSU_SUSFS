@@ -1673,6 +1673,112 @@ runs:
         echo "✅ USB based ADB gating support patch applied"
         echo "::endgroup::"
 
+    - name: Override bootconfig serial in /proc/bootconfig
+      if: ${{ env.OP_BOOTCONFIG_SERIAL != '' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Override bootconfig serial"
+        cd "$COMMON_KERNEL_FOLDER"
+
+        SERIAL="${OP_BOOTCONFIG_SERIAL}"
+        [[ "$SERIAL" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
+          echo "::error::Invalid OP_BOOTCONFIG_SERIAL value: '$SERIAL'"
+          exit 1
+        }
+
+        [ -f fs/proc/bootconfig.c ] || {
+          echo "::error::This kernel tree has no fs/proc/bootconfig.c"
+          exit 1
+        }
+
+        cat > include/linux/vs_bootconfig_serial.h <<EOF
+        #ifndef _LINUX_VS_BOOTCONFIG_SERIAL_H
+        #define _LINUX_VS_BOOTCONFIG_SERIAL_H
+        #define VS_BOOTCONFIG_SERIAL_OVERRIDE "$SERIAL"
+        #endif
+        EOF
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        path = Path("fs/proc/bootconfig.c")
+        source = path.read_text()
+        helper = r'''
+        static void vs_bootconfig_serial_seq_show(struct seq_file *m,
+                                                  const char *config)
+        {
+                static const char serial_key[] = "androidboot.serialno = ";
+                static const char kernel_key[] = "kernel_serial = ";
+                const char *line = config;
+                bool serial_seen = false;
+                bool kernel_seen = false;
+
+                while (*line) {
+                        const char *end = strchrnul(line, '\n');
+                        size_t len = end - line;
+
+                        if (len >= sizeof(serial_key) - 1 &&
+                            !strncmp(line, serial_key, sizeof(serial_key) - 1)) {
+                                seq_printf(m, "%s\"%s\"\n", serial_key,
+                                           VS_BOOTCONFIG_SERIAL_OVERRIDE);
+                                serial_seen = true;
+                        } else if (len >= sizeof(kernel_key) - 1 &&
+                                   !strncmp(line, kernel_key,
+                                            sizeof(kernel_key) - 1)) {
+                                seq_printf(m, "%s\"%s\"\n", kernel_key,
+                                           VS_BOOTCONFIG_SERIAL_OVERRIDE);
+                                kernel_seen = true;
+                        } else {
+                                seq_write(m, line, len);
+                                seq_putc(m, '\n');
+                        }
+
+                        if (!*end)
+                                break;
+                        line = end + 1;
+                }
+
+                if (!serial_seen)
+                        seq_printf(m, "%s\"%s\"\n", serial_key,
+                                   VS_BOOTCONFIG_SERIAL_OVERRIDE);
+                if (!kernel_seen)
+                        seq_printf(m, "%s\"%s\"\n", kernel_key,
+                                   VS_BOOTCONFIG_SERIAL_OVERRIDE);
+        }
+        '''
+
+        include = "#include <linux/string.h>\n#include <linux/vs_bootconfig_serial.h>\n"
+        if "#include <linux/vs_bootconfig_serial.h>" not in source:
+                marker = "#include <linux/slab.h>\n"
+                if marker not in source:
+                        raise SystemExit("bootconfig include anchor not found")
+                source = source.replace(marker, marker + include, 1)
+
+        if "vs_bootconfig_serial_seq_show" not in source:
+                marker = "static char *saved_boot_config;\n"
+                if marker not in source:
+                        raise SystemExit("bootconfig helper anchor not found")
+                source = source.replace(marker, marker + helper, 1)
+
+        old = "seq_puts(m, saved_boot_config);"
+        if old in source:
+                source = source.replace(old,
+                                        "vs_bootconfig_serial_seq_show(m, saved_boot_config);",
+                                        1)
+        elif "vs_bootconfig_serial_seq_show(m, saved_boot_config);" not in source:
+                raise SystemExit("bootconfig output anchor not found")
+
+        path.write_text(source)
+        PY
+
+        grep -q 'VS_BOOTCONFIG_SERIAL_OVERRIDE' fs/proc/bootconfig.c || {
+          echo "::error::bootconfig serial override was not applied"
+          exit 1
+        }
+        echo "bootconfig serial override: $SERIAL"
+        echo "::endgroup::"
+
     - name: Apply Optimisation Patches
       if: ${{ env.OP_OPT == 'true' }}
       shell: bash

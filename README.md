@@ -88,7 +88,7 @@ Flashing this kernel will not void your warranty, but there is always a risk of 
 - 🔌 **Oplus PLC (Bypass Charging) Support**: Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
 - ♆♆ **USB-ADB Gating**: Control adb state based on USB connection state
 - 🧭 **ADIOS I/O Scheduler**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
-
+- 🛠️ Bootconfig serial override: an optional `"bootconfig_serial": "..."` device-config value makes the kernel rewrite `androidboot.serialno` and expose `kernel_serial` in `/proc/bootconfig`. Leave it unset for stock behavior. This changes the procfs view only and does not rewrite hardware identity or `ro.serialno`.
 ---
 
 ## 📋 Installation Instructions
